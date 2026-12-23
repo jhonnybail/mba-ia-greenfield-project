@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in progress
-**SIs:** 7/? completed
+**SIs:** 8/? completed
 
 ### SI-03.1 — Infra: dependências, Compose (MinIO, Redis, video-worker), FFmpeg e namespaces de configuração
 - **Status:** completed
@@ -95,3 +95,14 @@
   - Teste de integração do processor usa a fila isolada de `src/test/queue.ts`, o prefixo isolado de `src/test/minio.ts`, um `DataSource` próprio com `User`/`Channel`/`Video` e `QueueEvents` + `job.waitUntilFinished` para aguardar o processamento real (sem polling manual do lado do enqueue); a asserção de `thumbnail_key` usa o prefixo configurado pela suíte (`process.env.S3_KEY_PREFIX`), não uma string vazia, pois o processor sempre monta a chave com o prefixo real do `storageConfig`. Como o `@OnWorkerEvent('failed')` roda como um listener assíncrono separado do `QueueEvents` que resolve `waitUntilFinished`, o teste do caminho `not-a-video.mp4` faz um polling curto (até 5s) no banco em vez de assumir consistência imediata entre as duas notificações.
   - Confirmado manualmente com `docker compose up -d video-worker`: o container sobe (`Up`), compila e loga `WorkerModule dependencies initialized` sem erros, liberando o serviço que ficava preso em `restart: on-failure` por falta do entrypoint.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 208/208, `npm run test:e2e` 60/60, `npm run build` ok.
+
+### SI-03.7 — Endpoints de leitura, streaming e download
+- **Status:** completed
+- **Tests:** `src/videos/video-delivery.service.spec.ts` (9/9, deps mockadas), `src/videos/video-delivery.service.integration-spec.ts` (3/3, DB + MinIO reais); suíte completa `npm test` 224/224, `npm run test:e2e` 60/60
+- **Observations:**
+  - Criado `src/videos/dto/video-view.dto.ts` — `VideoViewDto` com exatamente os campos do contrato (`slug`, `title`, `status`, `failure_reason`, `duration_seconds`, `width`, `height`, `size_bytes`, `metadata`, `created_at`, `thumbnail_url`), sem `id`; DTO de resposta, então todo campo leva `@ApiProperty` explícito (não há decorators de `class-validator` para o plugin do Swagger introspectar).
+  - Criado `src/videos/video-delivery.service.ts` — `getOwnerView` mapeia `findOwnedBySlug` para o DTO (`thumbnail_url` só quando `status === ready` e há `thumbnail_key`; `failure_reason` só quando `status === failed`); `getStreamUrl`/`getDownloadUrl` reusam uma checagem privada `assertReady` (`VideoNotReadyException` fora de `ready`), assinando a URL pública do `original_key` com `responseContentType`/`responseContentDisposition` respectivamente; o nome do arquivo no `Content-Disposition` passa por `sanitizeFilename` (remove aspas e caracteres de controle, mas preserva espaços e demais caracteres).
+  - Criado `src/videos/videos.controller.ts` — `VideosController` (`@Controller('videos')`, `@SkipThrottle()`, coexistindo com `VideoUploadsController` no mesmo prefixo sem colisão de rotas): `GET /videos/:slug` (200, `VideoViewDto`), `GET /videos/:slug/stream` e `GET /videos/:slug/download` com `@Redirect()` retornando `{ url, statusCode: 302 }`.
+  - Registrados `VideosController`/`VideoDeliveryService` em `videos.module.ts` (merge aditivo sobre a SI-03.5, sem novos imports de módulo — `StorageModule` já estava presente).
+  - Teste de integração sobe `VideosService`+`VideoDeliveryService`+`StorageModule` reais contra Postgres e MinIO (prefixo isolado da suíte): URL de stream atende `Range: bytes=0-99` com `206` e o `Content-Type` do vídeo; URL de download responde `Content-Disposition: attachment; filename="clip.mp4"`; `thumbnail_url` baixa o JPEG gravado.
+  - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 224/224, `npm run test:e2e` 60/60, `npm run build` ok.

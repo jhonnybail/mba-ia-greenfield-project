@@ -10,6 +10,7 @@ import storageConfig from '../config/storage.config';
 import videoConfig from '../config/video.config';
 import { createTestDataSource } from '../test/create-test-data-source';
 import { Video } from './entities/video.entity';
+import { VideoDeliveryService } from './video-delivery.service';
 import { VideoUploadService } from './video-upload.service';
 import { VideosModule } from './videos.module';
 import { VideosService } from './videos.service';
@@ -17,7 +18,7 @@ import { VideosService } from './videos.service';
 const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
 
 describe('VideosModule', () => {
-  it('should compile with TypeOrmModule.forFeature([Video]), VideosService and VideoUploadService', async () => {
+  it('should compile with TypeOrmModule.forFeature([Video]), VideosService, VideoUploadService and VideoDeliveryService', async () => {
     const module = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({
@@ -31,6 +32,9 @@ describe('VideosModule', () => {
 
     expect(module.get(VideosService)).toBeInstanceOf(VideosService);
     expect(module.get(VideoUploadService)).toBeInstanceOf(VideoUploadService);
+    expect(module.get(VideoDeliveryService)).toBeInstanceOf(
+      VideoDeliveryService,
+    );
 
     await module.close();
   }, 30000);
