@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in progress
-**SIs:** 2/? completed
+**SIs:** 3/? completed
 
 ### SI-03.1 — Infra: dependências, Compose (MinIO, Redis, video-worker), FFmpeg e namespaces de configuração
 - **Status:** completed
@@ -29,3 +29,14 @@
   - Atualizado `src/test/create-test-data-source.ts` (`cleanAllTables` agora apaga `videos` antes de `channels`) e `src/database/migrations.integration-spec.ts` (3 migrations esperadas, `videos` em `MANAGED_TABLES`/`MANAGED_ENUM_TYPES`, `undoLastMigration` verificado removendo só `videos`).
   - **Efeito colateral necessário:** como `Channel` passou a declarar a relação inversa com `Video`, todo teste que monta uma `DataSource`/`TypeOrmModule` real incluindo `Channel` (10 arquivos em `auth/`, `users/`, `channels/`) precisou adicionar `Video` ao respectivo `ALL_ENTITIES` — sem isso o TypeORM falha ao montar os metadados (`Entity metadata for Channel#videos was not found`). Nenhuma lógica de teste mudou, só os arrays de entidades.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 158/158, `npm run test:e2e` 52/52, `npm run build` ok.
+
+### SI-03.2 — StorageModule: clientes S3, bootstrap do bucket e operações de multipart/objetos
+- **Status:** completed
+- **Tests:** `src/storage/storage-keys.spec.ts` (2/2), `src/storage/storage.service.integration-spec.ts` (6/6, MinIO real do Compose), `src/storage/storage.module.spec.ts` (1/1); suíte completa `npm test` 167/167, `npm run test:e2e` 52/52
+- **Observations:**
+  - Criado `src/storage/storage.constants.ts` (tokens `S3_INTERNAL_CLIENT`/`S3_PUBLIC_CLIENT`) e `src/storage/s3-client.providers.ts` (factories injetando `storageConfig.KEY`; cliente interno com `endpoint`, cliente público com `publicEndpoint` + `requestChecksumCalculation`/`responseChecksumValidation: 'WHEN_REQUIRED'` para URLs de `UploadPart` aceitarem `PUT` simples sem parâmetros de checksum).
+  - Criado `src/storage/storage-keys.ts` (`buildVideoKeys`, função pura).
+  - Criado `src/storage/storage.service.ts` — multipart (`createMultipartUpload`, `signUploadPartUrl` com o cliente público, `listParts` paginando por `PartNumberMarker`, `completeMultipartUpload`, `abortMultipartUpload`) e objeto (`headObject`, `putObject`, `signGetUrl` com `client: 'public' | 'internal'`, `ensureBucket` via `HeadBucketCommand`/`CreateBucketCommand` tratando `BucketAlreadyOwnedByYou`/`BucketAlreadyExists` como sucesso, chamado em `onModuleInit`).
+  - Criado `src/storage/storage.module.ts` (exporta só `StorageService`) e `src/test/minio.ts` (sobrescreve `S3_KEY_PREFIX` por suíte e `S3_PUBLIC_ENDPOINT` = `S3_ENDPOINT` para o host `localhost` do default não quebrar o teste dentro do container; `ensureTestBucket()`/`deleteTestPrefix()` via SDK direto, sem depender do Nest).
+  - Testes de integração validados contra o MinIO real do Compose: multipart de 2 partes de 5MiB via `fetch` `PUT` nas URLs assinadas → `listParts` → `completeMultipartUpload` → `headObject` com tamanho somado; paginação de `listParts` com 3 partes; `abortMultipartUpload`; `Range: bytes=0-99` → `206`; `responseContentDisposition` refletido no header; `ensureBucket` chamado duas vezes sem erro.
+  - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 167/167, `npm run test:e2e` 52/52, `npm run build` ok.
