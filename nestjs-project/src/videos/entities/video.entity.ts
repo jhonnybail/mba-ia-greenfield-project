@@ -17,7 +17,7 @@ const numericTransformer: ValueTransformer = {
   from: (value: string | null) => (value === null ? null : Number(value)),
 };
 
-interface VideoMetadata {
+export interface VideoMetadata {
   container: string;
   bit_rate: number | null;
   video_codec: string;

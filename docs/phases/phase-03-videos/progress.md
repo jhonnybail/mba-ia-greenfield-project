@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in progress
-**SIs:** 4/? completed
+**SIs:** 5/? completed
 
 ### SI-03.1 — Infra: dependências, Compose (MinIO, Redis, video-worker), FFmpeg e namespaces de configuração
 - **Status:** completed
@@ -52,3 +52,14 @@
   - **Achado e corrigido (impacto no `package.json` do Jest, não nas deps):** `@nestjs/bullmq` 12.1.0 é publicado só como ESM (`"type": "module"`, sem build CJS). O Node 25 do container já suporta `require(esm)` nativamente (confirmado rodando o app real), mas o runtime de módulos do Jest 30 não — ele ignora `node_modules` por padrão e falha com `SyntaxError: Unexpected token 'export'` ao importar `@nestjs/bullmq`/`@nestjs/bull-shared`. Corrigido com `transformIgnorePatterns` no bloco `jest` de `package.json`, liberando só esses dois pacotes para passar pelo `ts-jest`; nenhuma dependência ou script foi tocado.
   - Testes de integração validados contra o Redis real do Compose, usando a fila isolada de `src/test/queue.ts`: `enqueue` cria job `process-video` com `jobId = videoId`, `data = {videoId}` e as opções configuradas; dois `enqueue` para o mesmo `videoId` resultam em um único job novo na contagem da fila; o nome da fila em uso é o sobrescrito pela suíte, nunca `video-processing`.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 171/171, `npm run test:e2e` 52/52, `npm run build` ok.
+
+### SI-03.3.2 — VideosService: gerador de slug, pré-cadastro e transições de status
+- **Status:** completed
+- **Tests:** `src/videos/slug.util.spec.ts` (3/3), `src/videos/videos.service.spec.ts` (7/7, repo mockado), `src/videos/videos.service.integration-spec.ts` (6/6, DB real); suíte completa `npm test` 187/187, `npm run test:e2e` 52/52
+- **Observations:**
+  - Criado `src/videos/slug.util.ts` — `generateVideoSlug()` base62 de 11 caracteres via `crypto.randomBytes` com rejection sampling (descarta bytes ≥ 248 para manter a distribuição uniforme entre os 62 símbolos).
+  - Adicionadas a `src/common/exceptions/domain.exception.ts` as 8 exceções do catálogo de erro da fase (`VideoNotFoundException`, `VideoNotReadyException`, `VideoTooLargeException`, `InvalidPartNumberException`, `UploadNotInProgressException`, `UploadIncompleteException`, `UploadSizeMismatchException`, `ChannelNotFoundException`), todas mapeadas pelo `DomainExceptionFilter` já existente (genérico, não precisou mudar).
+  - Criado `src/videos/videos.service.ts` — `createDraft` (gera UUID + slug, deriva `title` do nome do arquivo sem extensão, retry em `QueryFailedError` 23505 na coluna `slug` até 5 vezes seguindo o mesmo padrão de `ChannelsService`), `setUploadId`, `findOwnedBySlug` (join em `channel`, lança `VideoNotFoundException` para slug inexistente ou dono diferente — mesmo erro nos dois casos, sem vazar existência), `findById`, `markProcessing`/`markReady` (`UPDATE ... WHERE status = <esperado>`, não afetam a linha fora do estado esperado) e `markFailed`.
+  - Exportado `VideoMetadata` de `video.entity.ts` para tipar `markReady`'s `outputs.metadata` sem cast.
+  - Registrado `VideosService` em `providers`/`exports` de `videos.module.ts`.
+  - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 187/187, `npm run test:e2e` 52/52, `npm run build` ok.
