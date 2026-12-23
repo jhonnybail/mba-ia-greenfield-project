@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
-**Status:** in progress
-**SIs:** 8/? completed
+**Status:** completed
+**SIs:** 10/10 completed
 
 ### SI-03.1 — Infra: dependências, Compose (MinIO, Redis, video-worker), FFmpeg e namespaces de configuração
 - **Status:** completed
@@ -29,6 +29,7 @@
   - Atualizado `src/test/create-test-data-source.ts` (`cleanAllTables` agora apaga `videos` antes de `channels`) e `src/database/migrations.integration-spec.ts` (3 migrations esperadas, `videos` em `MANAGED_TABLES`/`MANAGED_ENUM_TYPES`, `undoLastMigration` verificado removendo só `videos`).
   - **Efeito colateral necessário:** como `Channel` passou a declarar a relação inversa com `Video`, todo teste que monta uma `DataSource`/`TypeOrmModule` real incluindo `Channel` (10 arquivos em `auth/`, `users/`, `channels/`) precisou adicionar `Video` ao respectivo `ALL_ENTITIES` — sem isso o TypeORM falha ao montar os metadados (`Entity metadata for Channel#videos was not found`). Nenhuma lógica de teste mudou, só os arrays de entidades.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 158/158, `npm run test:e2e` 52/52, `npm run build` ok.
+  - Commit: `c97f312`.
 
 ### SI-03.2 — StorageModule: clientes S3, bootstrap do bucket e operações de multipart/objetos
 - **Status:** completed
@@ -40,6 +41,7 @@
   - Criado `src/storage/storage.module.ts` (exporta só `StorageService`) e `src/test/minio.ts` (sobrescreve `S3_KEY_PREFIX` por suíte e `S3_PUBLIC_ENDPOINT` = `S3_ENDPOINT` para o host `localhost` do default não quebrar o teste dentro do container; `ensureTestBucket()`/`deleteTestPrefix()` via SDK direto, sem depender do Nest).
   - Testes de integração validados contra o MinIO real do Compose: multipart de 2 partes de 5MiB via `fetch` `PUT` nas URLs assinadas → `listParts` → `completeMultipartUpload` → `headObject` com tamanho somado; paginação de `listParts` com 3 partes; `abortMultipartUpload`; `Range: bytes=0-99` → `206`; `responseContentDisposition` refletido no header; `ensureBucket` chamado duas vezes sem erro.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 167/167, `npm run test:e2e` 52/52, `npm run build` ok.
+  - Commit: `b4458dd`.
 
 ### SI-03.4 — Fila de processamento: conexão BullMQ, contrato do job e produtor
 - **Status:** completed
@@ -52,6 +54,7 @@
   - **Achado e corrigido (impacto no `package.json` do Jest, não nas deps):** `@nestjs/bullmq` 12.1.0 é publicado só como ESM (`"type": "module"`, sem build CJS). O Node 25 do container já suporta `require(esm)` nativamente (confirmado rodando o app real), mas o runtime de módulos do Jest 30 não — ele ignora `node_modules` por padrão e falha com `SyntaxError: Unexpected token 'export'` ao importar `@nestjs/bullmq`/`@nestjs/bull-shared`. Corrigido com `transformIgnorePatterns` no bloco `jest` de `package.json`, liberando só esses dois pacotes para passar pelo `ts-jest`; nenhuma dependência ou script foi tocado.
   - Testes de integração validados contra o Redis real do Compose, usando a fila isolada de `src/test/queue.ts`: `enqueue` cria job `process-video` com `jobId = videoId`, `data = {videoId}` e as opções configuradas; dois `enqueue` para o mesmo `videoId` resultam em um único job novo na contagem da fila; o nome da fila em uso é o sobrescrito pela suíte, nunca `video-processing`.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 171/171, `npm run test:e2e` 52/52, `npm run build` ok.
+  - Commit: `ffa8d36`.
 
 ### SI-03.3.2 — VideosService: gerador de slug, pré-cadastro e transições de status
 - **Status:** completed
@@ -63,6 +66,7 @@
   - Exportado `VideoMetadata` de `video.entity.ts` para tipar `markReady`'s `outputs.metadata` sem cast.
   - Registrado `VideosService` em `providers`/`exports` de `videos.module.ts`.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 187/187, `npm run test:e2e` 52/52, `npm run build` ok.
+  - Commit: `d28210b`.
 
 ### SI-03.5 — Endpoints do fluxo de upload (iniciar, assinar partes, concluir)
 - **Status:** completed
@@ -81,6 +85,7 @@
   - Fix de infraestrutura de teste: aplicado em `test/jest-e2e.json` o mesmo ajuste de `transformIgnorePatterns` já aprovado para o jest unitário (SI-03.4), necessário porque o `AppModule` agora importa a cadeia `VideosModule → VideoProcessingQueueModule → @nestjs/bullmq` (ESM-only) também no runtime e2e.
   - `test/video-uploads.e2e-spec.ts` cobre: criação de rascunho com plano de partes; 401 sem token; 400 `VALIDATION_ERROR` (content-type não suportado); 400 `VIDEO_TOO_LARGE`; fluxo feliz completo (assinar parte → PUT real no MinIO → concluir → `processing`, idempotente em uma segunda chamada); 409 `UPLOAD_INCOMPLETE`; 400 `INVALID_PART_NUMBER`; 404 `VIDEO_NOT_FOUND` para um usuário que não é dono do vídeo.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 187/187, `npm run test:e2e` 60/60, `npm run build` ok.
+  - Commit: `0c932a9`.
 
 ### SI-03.6 — Video worker: entrypoint standalone, FFmpeg e processor do job
 - **Status:** completed
@@ -95,6 +100,7 @@
   - Teste de integração do processor usa a fila isolada de `src/test/queue.ts`, o prefixo isolado de `src/test/minio.ts`, um `DataSource` próprio com `User`/`Channel`/`Video` e `QueueEvents` + `job.waitUntilFinished` para aguardar o processamento real (sem polling manual do lado do enqueue); a asserção de `thumbnail_key` usa o prefixo configurado pela suíte (`process.env.S3_KEY_PREFIX`), não uma string vazia, pois o processor sempre monta a chave com o prefixo real do `storageConfig`. Como o `@OnWorkerEvent('failed')` roda como um listener assíncrono separado do `QueueEvents` que resolve `waitUntilFinished`, o teste do caminho `not-a-video.mp4` faz um polling curto (até 5s) no banco em vez de assumir consistência imediata entre as duas notificações.
   - Confirmado manualmente com `docker compose up -d video-worker`: o container sobe (`Up`), compila e loga `WorkerModule dependencies initialized` sem erros, liberando o serviço que ficava preso em `restart: on-failure` por falta do entrypoint.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 208/208, `npm run test:e2e` 60/60, `npm run build` ok.
+  - Commit: `4f95dbe`.
 
 ### SI-03.7 — Endpoints de leitura, streaming e download
 - **Status:** completed
@@ -106,6 +112,7 @@
   - Registrados `VideosController`/`VideoDeliveryService` em `videos.module.ts` (merge aditivo sobre a SI-03.5, sem novos imports de módulo — `StorageModule` já estava presente).
   - Teste de integração sobe `VideosService`+`VideoDeliveryService`+`StorageModule` reais contra Postgres e MinIO (prefixo isolado da suíte): URL de stream atende `Range: bytes=0-99` com `206` e o `Content-Type` do vídeo; URL de download responde `Content-Disposition: attachment; filename="clip.mp4"`; `thumbnail_url` baixa o JPEG gravado.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 224/224, `npm run test:e2e` 60/60, `npm run build` ok.
+  - Commit: `33c2800`.
 
 ### SI-03.8 — E2E do ciclo completo do vídeo e export do contrato OpenAPI
 - **Status:** completed
@@ -117,3 +124,17 @@
   - `openapi.json` regenerado (`npm run openapi:export`): seis operações `/videos...` com `security: access-token`, `summary` e respostas de erro (`>= 400`) referenciando `ApiErrorEnvelope`.
   - Lição de teste: `app.get(AuthService)` não dá acesso ao `mailService` privado (e `eslint --fix` remove o cast `as unknown as`); o teste usa `app.get(MailService)` para capturar o token de confirmação.
   - Observação operacional: várias sessões rodando `npm test` ao mesmo tempo no container `nestjs-api` dividem o mesmo Postgres e causam falhas espúrias (module specs com timeout, integrações de vídeo). Rodar uma suíte por vez.
+  - Commit: `8877b6b`.
+
+### SI-03.9 — Documentação: CLAUDE.md da raiz e do nestjs-project
+- **Status:** completed
+- **Tests:** no tests (documentação). Verificado contra o código entregue: todo comando, script npm, serviço do Compose e caminho citado existe no repositório. Comandos de prontidão executados no ambiente: `redis-cli ping` → `PONG`, `maxmemory-policy` = `noeviction`, `curl -f http://localhost:9000/minio/health/live` → 200, `ffmpeg`/`ffprobe` 5.1.9 no `nestjs-api`, log `WorkerModule dependencies initialized` no `video-worker`
+- **Observations:**
+  - `CLAUDE.md` (raiz): Message Queue = BullMQ + Redis (TD-01); Object Storage = `pgsty/minio` com tag fixa e bucket criado pela aplicação (TD-13, que supera TD-06); Video Worker = processo Nest standalone no container `video-worker` (TD-07); exceção documentada à regra de rede para `S3_PUBLIC_ENDPOINT` (TD-04).
+  - `nestjs-project/CLAUDE.md`: serviços `minio`/`redis`/`video-worker`/`mailpit` e prontidão de cada um; comandos do worker; isolamento de testes por `src/test/queue.ts` e `src/test/minio.ts` (a ordem de import importa); fixtures; `transformIgnorePatterns` para `@nestjs/bullmq`/`@nestjs/bull-shared` em `package.json` e `test/jest-e2e.json`; tabela das chaves de env da fase; aviso para quem tem `.env` anterior à fase; tabela de entrypoints e módulos; seção nova "Video Pipeline".
+  - Correção que veio junto: o exemplo "Right" do `MAIL_FROM` em "Environment File Conventions" usava aspas duplas por fora, o que contradizia o `.env.example` (`d8d8715`). Agora usa aspas simples por fora.
+  - Conciliação plano × Compose: o plano diz que "subir o ambiente" não inclui o worker, mas `docker compose up -d` sem nomes de serviço sobe o `video-worker` (watch). O comando padrão documentado passa a nomear os serviços de infra, e um aviso explica o comportamento do `up -d` sem nomes.
+  - Desvios e limitações da fase registrados nos docs:
+    - `ioredis` `^5.11.1` em vez de `^6.2.0`, por causa do peer opcional do `typeorm@0.3.28` (SI-03.1).
+    - O `409 VIDEO_NOT_READY` em `processing` só é testado com o status forçado no banco, porque a janela real é curta demais para uma asserção estável. O multipart com várias partes só é coberto em `storage.service.integration-spec.ts`; o E2E usa uma parte (SI-03.8).
+  - Commits: `8853ae6` (SI-03.9) e, em separado, `606c8cb` (correção da linha desatualizada do `next-frontend/` no `CLAUDE.md` da raiz, fora do escopo da SI).
