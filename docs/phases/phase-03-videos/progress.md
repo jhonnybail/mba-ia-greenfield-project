@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in progress
-**SIs:** 3/? completed
+**SIs:** 4/? completed
 
 ### SI-03.1 — Infra: dependências, Compose (MinIO, Redis, video-worker), FFmpeg e namespaces de configuração
 - **Status:** completed
@@ -40,3 +40,15 @@
   - Criado `src/storage/storage.module.ts` (exporta só `StorageService`) e `src/test/minio.ts` (sobrescreve `S3_KEY_PREFIX` por suíte e `S3_PUBLIC_ENDPOINT` = `S3_ENDPOINT` para o host `localhost` do default não quebrar o teste dentro do container; `ensureTestBucket()`/`deleteTestPrefix()` via SDK direto, sem depender do Nest).
   - Testes de integração validados contra o MinIO real do Compose: multipart de 2 partes de 5MiB via `fetch` `PUT` nas URLs assinadas → `listParts` → `completeMultipartUpload` → `headObject` com tamanho somado; paginação de `listParts` com 3 partes; `abortMultipartUpload`; `Range: bytes=0-99` → `206`; `responseContentDisposition` refletido no header; `ensureBucket` chamado duas vezes sem erro.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 167/167, `npm run test:e2e` 52/52, `npm run build` ok.
+
+### SI-03.4 — Fila de processamento: conexão BullMQ, contrato do job e produtor
+- **Status:** completed
+- **Tests:** `src/video-processing/video-processing.producer.integration-spec.ts` (3/3, Redis real do Compose, fila da suíte), `src/video-processing/video-processing-queue.module.spec.ts` (1/1); suíte completa `npm test` 171/171, `npm run test:e2e` 52/52
+- **Observations:**
+  - Criado `src/queue/queue.module.ts` (`BullModule.forRootAsync` com `queueConfig.KEY` → `connection: {host, port}`, `exports: [BullModule]`).
+  - Criado `src/video-processing/video-processing.constants.ts` (`VIDEO_PROCESSING_QUEUE` lido de `process.env` em tempo de carga do módulo, `PROCESS_VIDEO_JOB`, `VIDEO_PROCESSING_JOB_OPTIONS`) e `video-processing.types.ts` (`VideoProcessingJobData`).
+  - Criado `src/video-processing/video-processing.producer.ts` (`VideoProcessingProducer.enqueue` com `jobId = videoId`) e `video-processing-queue.module.ts` (`QueueModule` + `BullModule.registerQueue`).
+  - Criado `src/test/queue.ts` (sobrescreve `VIDEO_PROCESSING_QUEUE` com `test-video-processing-<uuid>` antes de qualquer import de módulo de fila; `obliterateTestQueue`).
+  - **Achado e corrigido (impacto no `package.json` do Jest, não nas deps):** `@nestjs/bullmq` 12.1.0 é publicado só como ESM (`"type": "module"`, sem build CJS). O Node 25 do container já suporta `require(esm)` nativamente (confirmado rodando o app real), mas o runtime de módulos do Jest 30 não — ele ignora `node_modules` por padrão e falha com `SyntaxError: Unexpected token 'export'` ao importar `@nestjs/bullmq`/`@nestjs/bull-shared`. Corrigido com `transformIgnorePatterns` no bloco `jest` de `package.json`, liberando só esses dois pacotes para passar pelo `ts-jest`; nenhuma dependência ou script foi tocado.
+  - Testes de integração validados contra o Redis real do Compose, usando a fila isolada de `src/test/queue.ts`: `enqueue` cria job `process-video` com `jobId = videoId`, `data = {videoId}` e as opções configuradas; dois `enqueue` para o mesmo `videoId` resultam em um único job novo na contagem da fila; o nome da fila em uso é o sobrescrito pela suíte, nunca `video-processing`.
+  - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 171/171, `npm run test:e2e` 52/52, `npm run build` ok.
