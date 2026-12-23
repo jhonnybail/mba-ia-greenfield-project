@@ -92,6 +92,10 @@ export class VideosService {
     await this.videoRepository.update({ id }, { upload_id: uploadId });
   }
 
+  async removeDraft(id: string): Promise<void> {
+    await this.videoRepository.delete({ id, status: VIDEO_STATUS.DRAFT });
+  }
+
   async findOwnedBySlug(slug: string, userId: string): Promise<Video> {
     const video = await this.videoRepository.findOne({
       where: { slug },

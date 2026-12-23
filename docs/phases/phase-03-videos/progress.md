@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in progress
-**SIs:** 5/? completed
+**SIs:** 6/? completed
 
 ### SI-03.1 — Infra: dependências, Compose (MinIO, Redis, video-worker), FFmpeg e namespaces de configuração
 - **Status:** completed
@@ -63,3 +63,21 @@
   - Exportado `VideoMetadata` de `video.entity.ts` para tipar `markReady`'s `outputs.metadata` sem cast.
   - Registrado `VideosService` em `providers`/`exports` de `videos.module.ts`.
   - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 187/187, `npm run test:e2e` 52/52, `npm run build` ok.
+
+### SI-03.5 — Endpoints do fluxo de upload (iniciar, assinar partes, concluir)
+- **Status:** completed
+- **Tests:** `test/video-uploads.e2e-spec.ts` (8/8, app real + MinIO real + Redis real); suíte completa `npm test` 187/187, `npm run test:e2e` 60/60
+- **Observations:**
+  - Adicionado `ChannelsService.findByUserId(userId)`, lançando `ChannelNotFoundException` (404) quando o usuário autenticado não tem canal.
+  - Adicionado `VideosService.removeDraft(id)` (delete restrito a `status = draft`), usado como ação compensatória quando a criação do multipart upload no S3 falha após o rascunho já ter sido persistido.
+  - Reaproveitadas as 8 exceções de domínio já adicionadas na SI-03.3.2 (`VideoTooLargeException`, `InvalidPartNumberException`, `UploadNotInProgressException`, `UploadIncompleteException`, `UploadSizeMismatchException`, `ChannelNotFoundException`).
+  - Criados `src/videos/dto/create-video-upload.dto.ts` (`filename`, `content_type` restrito a `VIDEO_ALLOWED_CONTENT_TYPES`, `size_bytes` inteiro positivo) e `src/videos/dto/sign-upload-parts.dto.ts` (`part_numbers`: array de inteiros positivos únicos, 1 a 10000 itens).
+  - Criado `src/videos/video-upload.service.ts`:
+    - `initiate`: rejeita `size_bytes` acima de `UPLOAD_MAX_SIZE_BYTES` antes de resolver o canal; calcula `part_count = ceil(size_bytes / UPLOAD_PART_SIZE_BYTES)`; cria o rascunho via `VideosService.createDraft`; abre o multipart upload no S3 e grava o `upload_id`; em caso de falha no S3, remove o rascunho e relança o erro original.
+    - `signParts`: exige status `draft` (senão `UploadNotInProgressException`), valida que nenhum número de parte excede `part_count` (senão `InvalidPartNumberException`), assina uma URL PUT por parte pedida e retorna também as partes já recebidas pelo storage (`listParts`), para permitir retomar um upload interrompido.
+    - `complete`: idempotente — se já `ready`, retorna sem reenfileirar; se `processing`, reenfileira (dedupe por `jobId=videoId` já garantido pelo produtor) e retorna; se `failed`, `UploadNotInProgressException`; em `draft`, exige que todas as partes declaradas estejam presentes (senão `UploadIncompleteException`), completa o multipart upload, confere o tamanho real via `headObject` contra `declared_size_bytes` (divergência → `markFailed` com `UPLOAD_SIZE_MISMATCH` e `UploadSizeMismatchException`), e só então marca `processing` e enfileira o job de processamento.
+  - Criado `src/videos/video-uploads.controller.ts` — `VideoUploadsController` (`@Controller('videos')`, `@SkipThrottle()` por ser throttled globalmente a 10 req/min via `AuthModule`, o que não serve ao fluxo de upload): `POST /videos` (201), `POST /videos/:slug/upload/parts` (200), `POST /videos/:slug/upload/complete` (202) — todos protegidos (guard JWT global), documentados com `@nestjs/swagger` e o envelope de erro compartilhado.
+  - Atualizado `videos.module.ts` (ordem de merge 03.3.1 → 03.3.2 → **03.5** → 03.7): registra `VideoUploadsController`/`VideoUploadService` e importa `StorageModule`, `VideoProcessingQueueModule` e `ChannelsModule`.
+  - Fix de infraestrutura de teste: aplicado em `test/jest-e2e.json` o mesmo ajuste de `transformIgnorePatterns` já aprovado para o jest unitário (SI-03.4), necessário porque o `AppModule` agora importa a cadeia `VideosModule → VideoProcessingQueueModule → @nestjs/bullmq` (ESM-only) também no runtime e2e.
+  - `test/video-uploads.e2e-spec.ts` cobre: criação de rascunho com plano de partes; 401 sem token; 400 `VALIDATION_ERROR` (content-type não suportado); 400 `VIDEO_TOO_LARGE`; fluxo feliz completo (assinar parte → PUT real no MinIO → concluir → `processing`, idempotente em uma segunda chamada); 409 `UPLOAD_INCOMPLETE`; 400 `INVALID_PART_NUMBER`; 404 `VIDEO_NOT_FOUND` para um usuário que não é dono do vídeo.
+  - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 187/187, `npm run test:e2e` 60/60, `npm run build` ok.
