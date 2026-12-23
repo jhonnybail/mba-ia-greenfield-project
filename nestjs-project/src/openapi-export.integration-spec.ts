@@ -128,4 +128,84 @@ describe('exportSpec (integration)', () => {
       }
     }
   });
+
+  describe('video endpoints', () => {
+    const VIDEO_OPERATIONS = [
+      { path: '/videos', method: 'post' },
+      { path: '/videos/{slug}/upload/parts', method: 'post' },
+      { path: '/videos/{slug}/upload/complete', method: 'post' },
+      { path: '/videos/{slug}', method: 'get' },
+      { path: '/videos/{slug}/stream', method: 'get' },
+      { path: '/videos/{slug}/download', method: 'get' },
+    ];
+    const apiErrorRef = '#/components/schemas/ApiErrorEnvelope';
+
+    function operationOf(
+      path: string,
+      method: string,
+    ): Record<string, unknown> | undefined {
+      const paths = document.paths as Record<
+        string,
+        Record<string, Record<string, unknown>>
+      >;
+      return paths[path]?.[method];
+    }
+
+    it('exposes exactly the six /videos paths', () => {
+      const paths = document.paths as Record<string, unknown>;
+      const videoPaths = Object.keys(paths).filter((p) =>
+        p.startsWith('/videos'),
+      );
+
+      expect(videoPaths.sort()).toEqual(
+        [...new Set(VIDEO_OPERATIONS.map((o) => o.path))].sort(),
+      );
+    });
+
+    it.each(VIDEO_OPERATIONS)(
+      '$method $path requires the access-token security scheme',
+      ({ path, method }) => {
+        const operation = operationOf(path, method);
+
+        expect(operation).toBeDefined();
+        const security = operation?.security as Array<Record<string, unknown>>;
+        expect(security.some((req) => 'access-token' in req)).toBe(true);
+      },
+    );
+
+    it.each(VIDEO_OPERATIONS)(
+      '$method $path has a non-empty summary',
+      ({ path, method }) => {
+        const summary = operationOf(path, method)?.summary;
+
+        expect(typeof summary).toBe('string');
+        expect((summary as string).length).toBeGreaterThan(0);
+      },
+    );
+
+    it.each(VIDEO_OPERATIONS)(
+      '$method $path documents error responses with ApiErrorEnvelope',
+      ({ path, method }) => {
+        const responses = operationOf(path, method)?.responses as Record<
+          string,
+          Record<string, unknown>
+        >;
+        const errorStatuses = Object.keys(responses).filter(
+          (status) => Number(status) >= 400,
+        );
+
+        expect(errorStatuses).toContain('401');
+        for (const status of errorStatuses) {
+          const content = responses[status].content as Record<
+            string,
+            Record<string, Record<string, unknown>>
+          >;
+          expect([status, content['application/json'].schema['$ref']]).toEqual([
+            status,
+            apiErrorRef,
+          ]);
+        }
+      },
+    );
+  });
 });
