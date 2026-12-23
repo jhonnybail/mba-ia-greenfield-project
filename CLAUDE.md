@@ -19,11 +19,11 @@ This is a monorepo with three main areas:
 See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 
 - **Frontend** (Next.js) → calls API via REST, streams from Object Storage
-- **API** (Nest.js) → business rules, auth, reads/writes DB, uploads to storage, publishes jobs to queue, sends emails
-- **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
+- **API** (Nest.js) → business rules, auth, reads/writes DB, issues presigned URLs for direct client↔storage upload/streaming, publishes jobs to queue, sends emails. Video bytes never pass through the API.
+- **Video Worker** (Nest.js standalone + FFmpeg) → separate process in the `video-worker` container (same image and codebase as the API, entrypoint `src/worker/main.worker.ts`, no HTTP). Consumes jobs from the queue, runs `ffprobe`/`ffmpeg` via `child_process`, stores the thumbnail and updates the video status in the DB
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
-- **Object Storage** (S3/MinIO) → video files and thumbnails
-- **Message Queue** (TBD) → video processing job queue
+- **Object Storage** (S3-compatible) → video files and thumbnails in one private bucket. Locally: MinIO (`pgsty/minio`, pinned release tag); in production: S3. The bucket is created by the application at startup (no `mc` image)
+- **Message Queue** (BullMQ + Redis) → video processing job queue (`redis` container)
 - **Email Service** (SMTP) → account confirmation and password recovery
 
 ## Docker Networking
@@ -36,6 +36,13 @@ Inside a container, `localhost` refers to the container itself, not the host mac
 - **Wrong:** `DB_HOST=localhost`
 
 This applies to all environment variables, configuration files, and code that references service hosts.
+
+**One deliberate exception — presigned URLs.** S3 presigned URLs sign the host, so a URL handed to a client outside the Compose network must be signed with the host that client can reach. The backend therefore has two storage endpoints:
+
+- `S3_ENDPOINT=http://minio:9000` — internal, used by the API and the worker for every storage operation (Compose service name, per the rule above).
+- `S3_PUBLIC_ENDPOINT=http://localhost:9000` — used **only** to sign URLs returned to clients (upload parts, stream, download, thumbnail).
+
+Do not "fix" `S3_PUBLIC_ENDPOINT` to `minio`: URLs signed with it fail outside the Docker network. See `nestjs-project/CLAUDE.md` → "Video Pipeline".
 
 ## Working Principles
 
