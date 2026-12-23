@@ -1,0 +1,31 @@
+# phase-03-videos — Progress
+
+**Status:** in progress
+**SIs:** 2/? completed
+
+### SI-03.1 — Infra: dependências, Compose (MinIO, Redis, video-worker), FFmpeg e namespaces de configuração
+- **Status:** completed
+- **Tests:** 13/13 passing em `src/config` (env.validation.integration-spec.ts, swagger.config.spec.ts); suíte completa 150/150, `tsc --noEmit` e eslint limpos
+- **Observations:**
+  - Feito: `compose.yaml` (`minio` `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` com healthcheck `curl -f /minio/health/live`; `redis:8-alpine` com `noeviction` + AOF; `video-worker` com `npm run start:worker:dev`; `nestjs-api` depende de `minio` e `redis` healthy; volumes `minio-data` e `redis-data`), `Dockerfile.dev` (ffmpeg), scripts `start:worker` e `start:worker:dev`, dependências npm.
+  - ffmpeg/ffprobe da imagem construída: `5.1.9-0+deb12u1`.
+  - A imagem pgsty/minio é RHEL 9, roda como root e traz `curl`, `mc` e `minio` (sem `wget` nem `nc`); o healthcheck usa `curl`. O `mc` não é usado (TD-13).
+  - Verificado: `docker compose config -q` ok; `minio` e `redis` `healthy`; `CONFIG GET maxmemory-policy` = `noeviction`; `appendonly` = `yes`; `ffmpeg -version` e `ffprobe -version` com código 0 no container.
+  - **Desvio do plano:** `ioredis@^5.11.1` em vez de `^6.2.0`. `typeorm@0.3.28` declara peerOptional `ioredis@^5.0.4` e o `npm install` falha com ERESOLVE com o 6.x. O bullmq 6 aceita `ioredis >=5`. Instalar com `--legacy-peer-deps` foi descartado.
+  - Credenciais do `minio` no Compose: `${S3_ACCESS_KEY_ID:-streamtube}` e `${S3_SECRET_ACCESS_KEY:-streamtube-secret}` (só dev).
+  - Config: `storage.config.ts`, `queue.config.ts`, `video.config.ts`, `load` em `app.module.ts`, `env.validation.ts` e `.env.example` concluídos. As chaves também foram acrescentadas ao `.env` local (não versionado).
+  - Commits: `ae9aec3` (infra e deps; inclui as 3 linhas do backend em package.json) e `b6af0ac` (config).
+  - O serviço `video-worker` só fica de pé após o SI-03.6 criar `src/worker/main.worker.ts`.
+
+### SI-03.3.1 — Infra: entidade Video, migration CreateVideos e VideosModule
+- **Status:** completed
+- **Tests:** `src/videos/entities/video.entity.integration-spec.ts` (7/7), `src/database/migrations.integration-spec.ts` (2/2, atualizado para 3 migrations e remoção de `videos` no revert), `src/videos/videos.module.spec.ts` (1/1); suíte completa `npm test` 158/158, `npm run test:e2e` 52/52
+- **Observations:**
+  - Criado `src/videos/videos.constants.ts` (`VIDEO_STATUS`, `VIDEO_ALLOWED_CONTENT_TYPES`, `VIDEO_SLUG_LENGTH`, `VIDEO_FAILURE_REASON`).
+  - Criado `src/videos/entities/video.entity.ts` com todas as colunas do Data Model, `ManyToOne` para `Channel` + `@Index()` em `channel_id`; transformers `bigint`→`number` (`declared_size_bytes`, `size_bytes`) e `numeric`→`number` (`duration_seconds`).
+  - Adicionado `@OneToMany(() => Video, (video) => video.channel) videos: Video[]` em `Channel` (lado inverso).
+  - Gerada e aplicada a migration `src/database/migrations/1798058376553-CreateVideos.ts` via `migration:generate`/`migration:run` (enum `videos_status_enum`, FK `channel_id → channels.id`, unique em `slug`, índice em `channel_id`).
+  - Criado `src/videos/videos.module.ts` (`TypeOrmModule.forFeature([Video])`) e registrado em `app.module.ts`.
+  - Atualizado `src/test/create-test-data-source.ts` (`cleanAllTables` agora apaga `videos` antes de `channels`) e `src/database/migrations.integration-spec.ts` (3 migrations esperadas, `videos` em `MANAGED_TABLES`/`MANAGED_ENUM_TYPES`, `undoLastMigration` verificado removendo só `videos`).
+  - **Efeito colateral necessário:** como `Channel` passou a declarar a relação inversa com `Video`, todo teste que monta uma `DataSource`/`TypeOrmModule` real incluindo `Channel` (10 arquivos em `auth/`, `users/`, `channels/`) precisou adicionar `Video` ao respectivo `ALL_ENTITIES` — sem isso o TypeORM falha ao montar os metadados (`Entity metadata for Channel#videos was not found`). Nenhuma lógica de teste mudou, só os arrays de entidades.
+  - Verificado no container: `npx tsc --noEmit` limpo, `npm run lint` limpo, `npm test` 158/158, `npm run test:e2e` 52/52, `npm run build` ok.
