@@ -79,6 +79,17 @@ interface TokenBody {
   access_token?: string;
 }
 
+async function closeQuietly(
+  label: string,
+  close: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await close();
+  } catch (error) {
+    console.error(`Failed to close ${label} in afterAll`, error);
+  }
+}
+
 describe('Video lifecycle (e2e)', () => {
   let app: INestApplication<App>;
   let workerModule: TestingModule;
@@ -140,14 +151,21 @@ describe('Video lifecycle (e2e)', () => {
   });
 
   afterAll(async () => {
-    await productionQueue.close();
-    const suiteQueue: Queue = workerModule.get(
-      getQueueToken(VIDEO_PROCESSING_QUEUE),
-    );
-    await suiteQueue.obliterate({ force: true });
-    await workerModule.close();
-    await app.close();
-    await deleteTestPrefix();
+    // Each resource is closed independently: if one teardown step throws
+    // (e.g. obliterating an already-empty queue), the rest must still run,
+    // or whatever comes after it (the worker's DataSource/queue connection,
+    // the app's HTTP server and DataSource) stays open and keeps Jest from
+    // exiting.
+    await closeQuietly('production queue', () => productionQueue.close());
+    await closeQuietly('suite queue', () => {
+      const suiteQueue: Queue = workerModule.get(
+        getQueueToken(VIDEO_PROCESSING_QUEUE),
+      );
+      return suiteQueue.obliterate({ force: true });
+    });
+    await closeQuietly('worker module', () => workerModule.close());
+    await closeQuietly('app', () => app.close());
+    await closeQuietly('test storage prefix', () => deleteTestPrefix());
   });
 
   beforeEach(async () => {

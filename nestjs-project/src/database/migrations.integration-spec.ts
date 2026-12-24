@@ -40,27 +40,33 @@ describe('Database migrations (integration)', () => {
 
     await dataSource.initialize();
 
-    await Promise.all([
-      ...MANAGED_TABLES.map((table) =>
-        dataSource.query(`DROP TABLE IF EXISTS "${table}" CASCADE`),
-      ),
-      dataSource.query(`DROP TABLE IF EXISTS "migrations" CASCADE`),
-    ]);
+    // Sequential, not Promise.all: these tables reference each other via FKs
+    // (channels -> users, videos -> channels, refresh_tokens/verification_tokens
+    // -> users), so CASCADE drops fired concurrently lock them in different
+    // orders and Postgres reports "deadlock detected" — this is what was
+    // corrupting the shared dev DB's schema for every other suite in the run.
+    for (const table of [...MANAGED_TABLES, 'migrations']) {
+      await dataSource.query(`DROP TABLE IF EXISTS "${table}" CASCADE`);
+    }
     // Dropping the tables does not drop the Postgres enum types their
     // columns reference — left behind, they make a re-run's CREATE TYPE
     // fail with "already exists" even though every table is gone.
-    await Promise.all(
-      MANAGED_ENUM_TYPES.map((type) =>
-        dataSource.query(`DROP TYPE IF EXISTS "public"."${type}"`),
-      ),
-    );
+    for (const type of MANAGED_ENUM_TYPES) {
+      await dataSource.query(`DROP TYPE IF EXISTS "public"."${type}"`);
+    }
   });
 
   afterAll(async () => {
     // The second test undoes the last migration, leaving the videos table missing.
     // Re-apply so the shared DB is fully migrated when subsequent suites run.
-    await dataSource.runMigrations();
-    await dataSource.destroy();
+    // try/finally: if runMigrations() throws (e.g. the shared DB was left in an
+    // inconsistent state by an interrupted prior run), destroy() must still run,
+    // or the dangling connection is an open handle that keeps Jest from exiting.
+    try {
+      await dataSource.runMigrations();
+    } finally {
+      await dataSource.destroy();
+    }
   });
 
   it('should apply all migrations and create all five tables', async () => {

@@ -182,6 +182,14 @@ These settings are required in `package.json` (jest config) and `test/jest-e2e.j
 
 Do not add new test-file suffixes; if a new test type is needed, update the regex deliberately.
 
+### `createTestDataSource` Never Synchronizes
+
+`src/test/create-test-data-source.ts`'s `synchronize` option defaults to `false` and must stay that way: the shared dev DB's schema is owned by migrations (see the root `typeorm-migrations.md` rule — `synchronize: true` is never sanctioned), and every caller besides `migrations.integration-spec.ts` only queries tables migrations already created. A `true` default here previously caused `DataSource.synchronize()` to run on every integration/e2e suite's `beforeAll`, racing TypeORM's foreign-key creation against the real schema and, combined with the DDL pitfall below, corrupting the shared DB (tables silently missing, `migrations` tracking table empty) — the apparent symptom was Jest hanging or the suite failing with unrelated `QueryFailedError`s on later runs. If you need a one-off schema change in a test, do it through `migrations` + `runMigrations()`/`undoLastMigration()` like `migrations.integration-spec.ts` does, never through `synchronize`.
+
+### Serialize DDL Against the Shared DB
+
+`migrations.integration-spec.ts`'s `beforeAll` used to `DROP TABLE ... CASCADE` all five managed tables via `Promise.all`. Because `channels`, `videos`, `refresh_tokens` and `verification_tokens` all reference other managed tables by FK, firing their CASCADE drops concurrently let Postgres lock them in different orders and reliably triggered `QueryFailedError: deadlock detected` — which, left unhandled, skipped the schema repair and left the shared DB inconsistent for every later suite in the same `--runInBand` run. Any future DDL against the real managed tables (drop, create, alter) in a test must run sequentially (`for...of` + `await`), never `Promise.all`.
+
 ## Environment File Conventions
 
 `.env` is parsed by both Docker Compose and `dotenv` — values containing shell-special characters (`<`, `>`, `|`, `&`, spaces) **must be quoted** or rewritten:
