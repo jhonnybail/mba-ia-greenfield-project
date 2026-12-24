@@ -4,6 +4,7 @@ import { Channel } from '../channels/entities/channel.entity';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { Video } from '../videos/entities/video.entity';
+import { EnableUuidOssp1775687773259 } from './migrations/1775687773259-EnableUuidOssp';
 import { CreateUsersAndChannels1775687773260 } from './migrations/1775687773260-CreateUsersAndChannels';
 import { CreateAuthTokens1777579850478 } from './migrations/1777579850478-CreateAuthTokens';
 import { CreateVideos1798058376553 } from './migrations/1798058376553-CreateVideos';
@@ -31,6 +32,7 @@ describe('Database migrations (integration)', () => {
       {
         synchronize: false,
         migrations: [
+          EnableUuidOssp1775687773259,
           CreateUsersAndChannels1775687773260,
           CreateAuthTokens1777579850478,
           CreateVideos1798058376553,
@@ -72,7 +74,7 @@ describe('Database migrations (integration)', () => {
   it('should apply all migrations and create all five tables', async () => {
     const ranMigrations = await dataSource.runMigrations();
 
-    expect(ranMigrations).toHaveLength(3);
+    expect(ranMigrations).toHaveLength(4);
 
     const result = await dataSource.query<{ table_name: string }[]>(
       `SELECT table_name FROM information_schema.tables

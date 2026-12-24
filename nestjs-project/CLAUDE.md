@@ -190,6 +190,16 @@ Do not add new test-file suffixes; if a new test type is needed, update the rege
 
 `migrations.integration-spec.ts`'s `beforeAll` used to `DROP TABLE ... CASCADE` all five managed tables via `Promise.all`. Because `channels`, `videos`, `refresh_tokens` and `verification_tokens` all reference other managed tables by FK, firing their CASCADE drops concurrently let Postgres lock them in different orders and reliably triggered `QueryFailedError: deadlock detected` — which, left unhandled, skipped the schema repair and left the shared DB inconsistent for every later suite in the same `--runInBand` run. Any future DDL against the real managed tables (drop, create, alter) in a test must run sequentially (`for...of` + `await`), never `Promise.all`.
 
+### `globalSetup` Applies Pending Migrations Before Any Suite
+
+`src/test/global-setup.ts` is registered as `jest.globalSetup` in `package.json` and as `globalSetup` in `test/jest-e2e.json`. Jest runs it exactly once per invocation, before any test file, regardless of `--runInBand` — it opens its own `DataSource`, calls `runMigrations()` (idempotent: a no-op when the DB is already up to date) and `destroy()`s. This exists because `createTestDataSource`'s `synchronize: false` default (above) means nothing else applies the schema on a genuinely fresh database (`docker compose down -v && up -d --build`, or simply recreating the `db` container — it has no volume, so every recreation starts empty): only `migrations.integration-spec.ts` runs migrations, and only for itself, so every other suite used to fail on the first run with `relation "..." does not exist` and only pass from the second run onward (when `migrations.integration-spec.ts` had already created the schema). It does not conflict with `migrations.integration-spec.ts`, which still owns dropping and recreating the schema inside its own `beforeAll`/`afterAll`.
+
+In `test/jest-e2e.json` the path is `<rootDir>/../src/test/global-setup.ts`, not `<rootDir>/src/...`: that config's `rootDir: "."` resolves relative to the directory the config file lives in (`test/`), not the project root.
+
+### Migrations Need `uuid-ossp` Enabled First
+
+`CreateUsersAndChannels`'s columns default to `uuid_generate_v4()`, which needs the Postgres `uuid-ossp` extension — never enabled anywhere in this codebase before `src/database/migrations/1775687773259-EnableUuidOssp.ts` (`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`), timestamped to run before every other migration. Without it, `npm run migration:run` (and the test `globalSetup` above) fails on a genuinely fresh database with `function uuid_generate_v4() does not exist`. Hand-written SQL, not CLI-generated: `migration:generate` only diffs entity schemas, it cannot express "enable an extension". When you add a migration that lists every migration class explicitly (`src/test/global-setup.ts`, `migrations.integration-spec.ts`), this one must be first in the array; `src/database/data-source.ts` picks it up automatically via its glob.
+
 ## Environment File Conventions
 
 `.env` is parsed by both Docker Compose and `dotenv` — values containing shell-special characters (`<`, `>`, `|`, `&`, spaces) **must be quoted** or rewritten:

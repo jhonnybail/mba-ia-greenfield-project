@@ -9,5 +9,6 @@
   "transformIgnorePatterns": [
     "/node_modules/(?!(@nestjs/bullmq|@nestjs/bull-shared)/)"
   ],
-  "setupFiles": ["dotenv/config"]
+  "setupFiles": ["dotenv/config"],
+  "globalSetup": "<rootDir>/../src/test/global-setup.ts"
 }
